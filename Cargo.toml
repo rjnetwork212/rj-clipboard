@@ -1,0 +1,31 @@
+[package]
+name = "rj-clipboard"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94"
+description = "Local-first clipboard history manager for Linux"
+license = "MIT"
+repository = "https://github.com/rjnetwork212/rj-clipboard"
+readme = "README.md"
+keywords = ["clipboard", "linux", "wayland", "x11"]
+
+[dependencies]
+aes-gcm = "0.11.1"
+base64 = "0.23.1"
+eframe = { version = "0.35", default-features = false, features = ["glow", "x11", "default_fonts", "accesskit"] }
+getrandom = "0.4.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
+ksni = { version = "0.3", features = ["blocking"] }
+regex = "1.13.2"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
+scrypt = "0.12.0"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.3"
+x11rb = { version = "0.14.0", features = ["xfixes", "xtest"] }
+zbus = "5"
+
+[dev-dependencies]
+egui_kittest = "0.35.0"
+image = { version = "0.25", default-features = false, features = ["png"] }
+tempfile = "3.27.0"

@@ -1,0 +1,5 @@
+/target
+__pycache__/
+*.db
+*.ditto.json
+rj-clipboard-ekspor.json
