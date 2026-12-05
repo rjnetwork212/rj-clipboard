@@ -67,14 +67,14 @@ Tidak ada komputer lain yang terhubung; izin ini hanya untuk menekan tombol di k
 
 - Izin disimpan di `~/.local/share/rj-clipboard/portal-token`. Hapus file itu agar ditanya lagi.
 - Bila ditolak, tidak ditanya lagi sampai program dijalankan ulang; tekan Ctrl+V sendiri.
-- Tidak mau memberi izin: Opsi, kosongkan "Tombol tempel". Clip hanya disalin.
+- Tidak mau memberi izin: Pengaturan › Lanjutan, kosongkan "Tombol yang ditekan untuk menempel". Clip hanya disalin.
 - "Tutup sesi remote setelah menempel" menutup sesi 5 detik setelah tempel terakhir.
 
 ## Pakai
 
 Salin seperti biasa, tekan ``Ctrl+` ``, pilih, tekan Enter.
 
-Jendela muncul di posisi mouse. Pintasan pembuka dan perilaku itu bisa diubah di Opsi
+Jendela muncul di posisi mouse. Pintasan pembuka dan perilaku itu bisa diubah di Pengaturan
 (pintasan hanya untuk GNOME; kombinasi dengan Super harus diketik, mis. `<Super>v`).
 
 | Tombol | Fungsi |
@@ -84,23 +84,27 @@ Jendela muncul di posisi mouse. Pintasan pembuka dan perilaku itu bisa diubah di
 | Ctrl+1 … Ctrl+0 | Tempel clip nomor 1–10 |
 | ↑ ↓ | Pindah pilihan |
 | Ctrl+klik, Shift+klik | Pilih beberapa |
-| F3 | Pratinjau |
-| Alt+Enter | Properti |
+| F3, lalu N / P | Pratinjau, clip berikutnya / sebelumnya |
+| Alt+Enter | Properti clip atau grup (ganti nama, pindahkan) |
+| Ctrl+N | Clip baru |
+| Alt+↑, Alt+↓, Alt+Home | Ubah urutan clip |
 | Ctrl+E | Edit teks |
 | Ctrl+P | Sematkan |
 | F7 / Ctrl+F7 | Grup baru dengan / tanpa clip terpilih |
 | Ctrl+M, Ctrl+B | Potong, pindahkan ke grup yang terbuka |
 | Backspace (cari kosong) | Naik ke grup induk |
-| Delete (cari kosong), Ctrl+Delete | Hapus |
+| Delete (cari kosong), Ctrl+Delete | Hapus (minta konfirmasi) |
 | Ctrl+Space | Selalu di atas |
 | Esc | Tutup dialog, kosongkan cari, tutup jendela |
 
-Menu lainnya ada di tombol ☰ dan klik kanan. Baris perintah: `rj-clipboard --help`.
+Ukuran jendela diingat. Kalau menempel gagal, muncul notifikasi desktop.
+
+Klik kanan clip untuk menu clip; tombol ☰ untuk clip baru, grup baru, cadangan, dan Pengaturan. Baris perintah: `rj-clipboard --help`.
 Pasang `rj-clipboard paste-id N` pada pintasan desktop untuk pintasan per clip.
 
 ## Sinkronisasi LAN
 
-Di Opsi kedua komputer isi kata sandi yang sama (minimal 16 karakter, buat acak). Penerima
+Di Pengaturan › Sinkronisasi kedua komputer isi kata sandi yang sama (minimal 16 karakter, buat acak). Penerima
 mencentang "Terima clip dari komputer lain"; pengirim mengisi alamat IP penerima. Port bawaan
 TCP 23443. Jam kedua komputer harus selisih kurang dari 2 menit.
 

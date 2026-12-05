@@ -4,7 +4,7 @@ use egui_kittest::{Harness, kittest::Queryable};
 use rj_clipboard::config::Config;
 use rj_clipboard::ipc::{Reply, Request};
 use rj_clipboard::store::{Formats, Store, text_formats};
-use rj_clipboard::ui::{App, Dialog, Item};
+use rj_clipboard::ui::{App, Dialog, Item, PAGE};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -66,9 +66,30 @@ impl Fixture {
         self.harness.run_ok();
     }
 
+    /// A list row; its label also names the kind and quick number.
+    fn click_row(&mut self, title: &str) {
+        self.harness.get_by_label_contains(title).click();
+        self.harness.run_ok();
+    }
+
     fn menu(&mut self, item: &str) {
         self.click("☰");
         self.click(item);
+    }
+
+    /// Right-click the row under the cursor, then pick `path` through submenus.
+    fn row_menu(&mut self, path: &[&str]) {
+        let index = self.app().cursor;
+        let title = match &self.app().items[index] {
+            Item::Group(g) => g.name.clone(),
+            Item::Clip(c) => c.text.clone(),
+        };
+        self.harness.get_by_label_contains(&title).click_secondary();
+        self.harness.run_ok();
+        for item in path {
+            self.harness.get_by_label_contains(item).click();
+            self.harness.run_ok();
+        }
     }
 
     fn type_text(&mut self, text: &str) {
@@ -123,13 +144,13 @@ fn shift_enter_pastes_plain_and_ctrl_number_picks_position() {
 #[test]
 fn double_click_and_single_click_option() {
     let mut f = Fixture::new();
-    f.click("beta");
+    f.click_row("beta");
     assert!(
         f.sent.borrow().is_empty(),
         "one click only selects by default"
     );
     f.harness.state_mut().config.single_click_paste = true;
-    f.click("alpha");
+    f.click_row("alpha");
     assert_eq!(f.last(), paste_request(vec![f.id("alpha")], false, None));
 }
 
@@ -165,6 +186,7 @@ fn pin_moves_to_top_and_delete_removes() {
     f.chord(Modifiers::COMMAND, Key::P);
     assert_eq!(f.texts(), ["alpha", "gamma", "beta"]);
     f.key(Key::Delete);
+    f.click("Hapus");
     assert_eq!(f.texts(), ["gamma", "beta"]);
 }
 
@@ -189,6 +211,7 @@ fn groups_create_enter_leave_and_move() {
     // deleting the group keeps clips
     f.harness.state_mut().click(0, Modifiers::NONE);
     f.key(Key::Delete);
+    f.click("Hapus");
     assert_eq!(f.texts(), ["gamma", "beta", "alpha"]);
 }
 
@@ -226,7 +249,7 @@ fn preview_edit_and_properties() {
 #[test]
 fn options_are_saved_and_daemon_reloads() {
     let mut f = Fixture::new();
-    f.menu("Opsi…");
+    f.menu("Pengaturan…");
     match &mut f.harness.state_mut().dialog {
         Dialog::Options(o) => {
             o.draft.max_clips = 42;
@@ -238,7 +261,7 @@ fn options_are_saved_and_daemon_reloads() {
         _ => panic!("options dialog expected"),
     }
     f.harness.run_ok();
-    f.click("OK");
+    f.click("Simpan");
     let saved = Config::load(&f.dir.path().join("config.json")).unwrap();
     assert_eq!(saved.max_clips, 42);
     assert_eq!(saved.paste_keys, "");
@@ -263,7 +286,9 @@ fn always_on_top_toggle_is_saved() {
 fn export_and_import_through_the_menu() {
     let mut f = Fixture::new();
     let path = f.dir.path().join("out.json").display().to_string();
-    f.menu("Ekspor semua…");
+    f.click("☰");
+    f.click("Cadangan ⏵");
+    f.click("Ekspor semua…");
     match &mut f.harness.state_mut().dialog {
         Dialog::Export { path: p, .. } => p.clone_from(&path),
         _ => panic!("export dialog expected"),
@@ -277,8 +302,11 @@ fn export_and_import_through_the_menu() {
     );
 
     f.chord(Modifiers::COMMAND, Key::Delete);
+    f.click("Hapus");
     assert_eq!(f.texts().len(), 2);
-    f.menu("Impor…");
+    f.click("☰");
+    f.click("Cadangan ⏵");
+    f.click("Impor…");
     match &mut f.harness.state_mut().dialog {
         Dialog::Import { path: p } => p.clone_from(&path),
         _ => panic!("import dialog expected"),
@@ -291,9 +319,7 @@ fn export_and_import_through_the_menu() {
 #[test]
 fn menu_covers_transforms_pause_send_and_quit() {
     let mut f = Fixture::new();
-    f.click("☰");
-    f.click("Tempel khusus ⏵");
-    f.click("HURUF BESAR");
+    f.row_menu(&["Lainnya", "Tempel khusus", "HURUF BESAR"]);
     let id = f.id("gamma");
     assert_eq!(
         f.last(),
@@ -301,7 +327,8 @@ fn menu_covers_transforms_pause_send_and_quit() {
     );
 
     f.harness.state_mut().config.sync_peers = vec!["10.0.0.2".into()];
-    f.menu("Kirim ke komputer lain");
+    f.harness.run_ok();
+    f.row_menu(&["Lainnya", "Kirim ke komputer lain"]);
     assert_eq!(f.last(), Request::Send { ids: vec![id] });
     f.menu("Jeda perekaman");
     assert_eq!(f.last(), Request::Pause);
@@ -325,7 +352,7 @@ fn image_clips_show_and_new_copies_appear_while_open() {
     std::thread::sleep(std::time::Duration::from_millis(600));
     f.harness.run_ok();
     assert_eq!(f.texts().len(), 4);
-    f.harness.get_by_label("[gambar / data]");
+    f.harness.get_by_label_contains("[gambar / data], Gambar");
     f.harness.state_mut().click(0, Modifiers::NONE);
     f.key(Key::F3);
     f.harness.get_by_label("Pratinjau");
@@ -345,6 +372,9 @@ fn held_delete_removes_only_one_clip() {
         });
         f.harness.step();
     }
+    f.harness.run_ok();
+    assert_eq!(f.texts().len(), 3, "a held key must not confirm");
+    f.key(Key::Enter);
     assert_eq!(f.texts().len(), 2);
 }
 
@@ -357,11 +387,11 @@ fn shortcut_can_be_recorded_and_is_registered() {
         log.borrow_mut().push(binding.to_string());
         Ok(None)
     });
-    f.menu("Opsi…");
+    f.menu("Pengaturan…");
     f.click("Rekam");
     f.chord(Modifiers::CTRL | Modifiers::ALT, Key::V);
     assert!(!f.app().recording);
-    f.click("OK");
+    f.click("Simpan");
     assert_eq!(*registered.borrow(), ["<Control><Alt>v"]);
     let saved = Config::load(&f.dir.path().join("config.json")).unwrap();
     assert_eq!(saved.hotkey, "<Control><Alt>v");
@@ -371,17 +401,223 @@ fn shortcut_can_be_recorded_and_is_registered() {
 fn refused_shortcut_keeps_the_old_one() {
     let mut f = Fixture::new();
     f.harness.state_mut().set_hotkey = Box::new(|_| Err("tidak valid".into()));
-    f.menu("Opsi…");
+    f.menu("Pengaturan…");
     match &mut f.harness.state_mut().dialog {
         Dialog::Options(o) => o.draft.hotkey = "v".into(),
         _ => panic!("options dialog expected"),
     }
     f.harness.run_ok();
-    f.click("OK");
+    f.click("Simpan");
     assert_eq!(f.app().config.hotkey, "<Control>grave");
     assert!(
         f.app().message.contains("tidak valid"),
         "{}",
         f.app().message
     );
+}
+
+#[test]
+fn undo_in_another_tab_never_reveals_the_sync_password() {
+    let mut f = Fixture::new();
+    f.menu("Pengaturan…");
+    f.click("Sinkronisasi");
+    let focus = |f: &mut Fixture, label: &str| {
+        f.harness.get_all_by_label(label).last().unwrap().focus();
+        f.harness.run_ok();
+    };
+    focus(&mut f, "Kata sandi sinkronisasi (min. 16)");
+    f.type_text("rahasia-sangat-panjang");
+    f.click("Lanjutan");
+    focus(
+        &mut f,
+        "Jangan rekam dari aplikasi (nama kelas jendela, pisahkan koma)",
+    );
+    f.chord(Modifiers::COMMAND, Key::Z);
+    match &f.app().dialog {
+        Dialog::Options(o) => {
+            assert_eq!(o.draft.sync_password, "rahasia-sangat-panjang");
+            assert!(!o.exclude.contains("rahasia"), "{}", o.exclude);
+        }
+        _ => panic!("options dialog expected"),
+    }
+}
+
+#[test]
+fn delete_asks_first_and_can_be_cancelled() {
+    let mut f = Fixture::new();
+    f.key(Key::Delete);
+    assert!(matches!(f.app().dialog, Dialog::ConfirmDelete { .. }));
+    f.key(Key::Escape);
+    assert_eq!(f.texts().len(), 3);
+    f.key(Key::Delete);
+    f.click("Batal");
+    assert_eq!(f.texts().len(), 3);
+    f.row_menu(&["Hapus"]);
+    f.click("Hapus");
+    assert_eq!(f.texts(), ["beta", "alpha"]);
+}
+
+#[test]
+fn new_clip_is_typed_in_and_lands_in_the_open_group() {
+    let mut f = Fixture::new();
+    f.chord(Modifiers::COMMAND, Key::N);
+    f.type_text("delta");
+    f.click("OK");
+    assert_eq!(f.texts()[0], "delta");
+    f.key(Key::F7);
+    f.type_text("kerja");
+    f.key(Key::Enter);
+    f.harness.state_mut().click(0, Modifiers::NONE);
+    f.key(Key::Enter);
+    f.menu("Clip baru… Ctrl+N");
+    f.type_text("epsilon");
+    f.click("OK");
+    assert_eq!(f.texts(), ["epsilon", "delta"]);
+    assert!(f.sent.borrow().is_empty());
+}
+
+#[test]
+fn clips_move_with_alt_arrows() {
+    let mut f = Fixture::new();
+    f.chord(Modifiers::ALT, Key::ArrowDown);
+    assert_eq!(f.texts(), ["beta", "gamma", "alpha"]);
+    // the moved clip stays selected
+    f.chord(Modifiers::ALT, Key::ArrowDown);
+    assert_eq!(f.texts(), ["beta", "alpha", "gamma"]);
+    f.chord(Modifiers::ALT, Key::Home);
+    assert_eq!(f.texts(), ["gamma", "beta", "alpha"]);
+    f.key(Key::ArrowDown);
+    f.row_menu(&["Lainnya", "Urutan", "Naikkan"]);
+    assert_eq!(f.texts(), ["beta", "gamma", "alpha"]);
+}
+
+#[test]
+fn group_is_renamed_and_moved() {
+    let mut f = Fixture::new();
+    let store = &f.app().store;
+    let a = store.add_group("a", None).unwrap();
+    let b = store.add_group("b", None).unwrap();
+    f.harness.state_mut().refresh(false);
+    f.harness.run_ok();
+    f.chord(Modifiers::ALT, Key::Enter);
+    match &mut f.harness.state_mut().dialog {
+        Dialog::GroupProperties { name, parent, .. } => {
+            *name = "arsip".into();
+            *parent = Some(b);
+        }
+        _ => panic!("group dialog expected"),
+    }
+    f.harness.run_ok();
+    f.click("OK");
+    assert_eq!(f.app().store.group_path(Some(a)).unwrap(), ["b", "arsip"]);
+    assert_eq!(f.texts()[0], "[b]");
+}
+
+#[test]
+fn properties_can_protect_a_clip() {
+    let mut f = Fixture::new();
+    f.chord(Modifiers::ALT, Key::Enter);
+    f.click("Jangan hapus otomatis");
+    f.click("OK");
+    assert!(f.app().store.get(f.id("gamma")).unwrap().unwrap().keep);
+}
+
+#[test]
+fn preview_steps_through_clips() {
+    let mut f = Fixture::new();
+    let shown = |f: &Fixture| match f.app().dialog {
+        Dialog::Preview(id) => id,
+        _ => panic!("preview expected"),
+    };
+    f.key(Key::F3);
+    for (key, text) in [
+        (Key::N, "beta"),
+        (Key::N, "alpha"),
+        (Key::N, "alpha"),
+        (Key::P, "beta"),
+    ] {
+        f.type_text(&key.name().to_lowercase());
+        f.key(key);
+        assert_eq!(shown(&f), f.id(text));
+    }
+    assert!(f.app().query.is_empty());
+}
+
+#[test]
+fn long_history_loads_in_pages() {
+    let mut f = Fixture::new();
+    for i in 0..PAGE {
+        let text = text_formats(&format!("n{i}"));
+        f.app().store.add_at(&text, 100.0 + i as f64).unwrap();
+    }
+    f.harness.state_mut().refresh(false);
+    assert_eq!((f.texts().len(), f.app().more), (PAGE, true));
+    f.harness.state_mut().click(PAGE - 1, Modifiers::NONE);
+    f.key(Key::ArrowDown);
+    assert_eq!((f.texts().len(), f.app().more), (PAGE + 3, false));
+    assert_eq!(f.app().cursor, PAGE);
+}
+
+#[test]
+fn window_size_is_remembered() {
+    let mut f = Fixture::new();
+    let reopened = |f: &Fixture| {
+        let store = Store::memory().unwrap();
+        let daemon = Box::new(|_| Reply::default());
+        App::new(store, f.dir.path().join("config.json"), daemon).size()
+    };
+    assert_eq!(reopened(&f), [420.0, 560.0]);
+    f.harness.state_mut().resize([600.0, 700.0], false);
+    assert_eq!(reopened(&f), [420.0, 560.0]);
+    f.harness.state_mut().resize([600.0, 700.0], false);
+    assert_eq!(reopened(&f), [600.0, 700.0]);
+    std::fs::write(f.dir.path().join("window-size"), "1 NaN").unwrap();
+    assert_eq!(reopened(&f), [420.0, 560.0]);
+}
+
+#[test]
+fn typing_an_existing_clip_does_not_move_it() {
+    let mut f = Fixture::new();
+    f.key(Key::F7);
+    f.type_text("kerja");
+    f.key(Key::Enter);
+    f.chord(Modifiers::COMMAND, Key::N);
+    f.type_text("gamma");
+    f.click("OK");
+    assert_eq!(f.texts(), ["[kerja]", "beta", "alpha"]);
+    assert!(f.app().message.contains("kerja"), "{}", f.app().message);
+}
+
+#[test]
+fn enter_in_the_group_name_saves_it() {
+    let mut f = Fixture::new();
+    f.app().store.add_group("a", None).unwrap();
+    f.harness.state_mut().refresh(false);
+    f.harness.run_ok();
+    f.chord(Modifiers::ALT, Key::Enter);
+    f.harness
+        .get_all_by_label("Nama grup")
+        .last()
+        .unwrap()
+        .focus();
+    f.harness.run_ok();
+    f.type_text("z");
+    f.key(Key::Enter);
+    assert!(matches!(f.app().dialog, Dialog::None));
+    assert!(f.texts()[0].contains('z'), "{:?}", f.texts());
+}
+
+#[test]
+fn menus_stay_short() {
+    let mut f = Fixture::new();
+    f.click("☰");
+    for gone in ["Tempel", "Potong", "Selalu di atas"] {
+        assert!(f.harness.query_by_label_contains(gone).is_none(), "{gone}");
+    }
+    f.key(Key::Escape);
+    f.row_menu(&[]);
+    for shown in ["Tempel Enter", "Sematkan", "Edit", "Hapus", "Lainnya"] {
+        f.harness.get_by_label_contains(shown);
+    }
+    assert!(f.harness.query_by_label_contains("Pratinjau").is_none());
 }

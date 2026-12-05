@@ -254,8 +254,46 @@ fn run_job(
     }
 }
 
+/// The popup is gone by the time a key press fails, so tell the desktop.
+pub fn notify(message: &str) {
+    eprintln!("rj-clipboard: {message}");
+    if let Err(error) = send_notification(message) {
+        eprintln!("rj-clipboard: notifikasi: {error}");
+    }
+}
+
+fn send_notification(message: &str) -> zbus::Result<()> {
+    use zbus::blocking::{Connection, Proxy};
+    let bus = Connection::session()?;
+    let server = Proxy::new(
+        &bus,
+        "org.freedesktop.Notifications",
+        "/org/freedesktop/Notifications",
+        "org.freedesktop.Notifications",
+    )?;
+    let hints = std::collections::HashMap::<&str, zbus::zvariant::Value>::new();
+    server.call_method(
+        "Notify",
+        &(
+            "RJ Clipboard",
+            0u32,
+            "edit-paste",
+            "RJ Clipboard",
+            message,
+            Vec::<&str>::new(),
+            hints,
+            -1i32,
+        ),
+    )?;
+    Ok(())
+}
+
 /// Key pressing runs on its own thread: a permission dialog may block for long.
-pub fn spawn(token_file: PathBuf, wayland: bool) -> Sender<Job> {
+pub fn spawn(
+    token_file: PathBuf,
+    wayland: bool,
+    report: impl Fn(&str) + Send + 'static,
+) -> Sender<Job> {
     let (tx, rx) = std::sync::mpsc::channel::<Job>();
     std::thread::spawn(move || {
         let mut x = None;
@@ -277,13 +315,13 @@ pub fn spawn(token_file: PathBuf, wayland: bool) -> Sender<Job> {
             if job.ready.recv_timeout(Duration::from_secs(2)).is_err()
                 || job.created.elapsed() > STALE
             {
-                eprintln!("rj-clipboard: tempel dibatalkan (terlambat)");
+                report("Tempel dibatalkan: clipboard terlambat siap.");
                 continue;
             }
             // give the popup time to close and focus to return
             std::thread::sleep(Duration::from_millis(220));
             if let Err(error) = run_job(&job, &mut x, &mut portal, wayland) {
-                eprintln!("rj-clipboard: tempel: {error}");
+                report(&format!("Tempel gagal: {error}"));
                 x = None;
             }
         }

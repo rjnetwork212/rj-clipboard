@@ -411,7 +411,11 @@ pub fn run() -> Result<(), String> {
         excluded: VecDeque::new(),
         store: Store::open(&db_path()).map_err(|e| e.to_string())?,
         clipboard,
-        paste: paste::spawn(config::data_dir().join("portal-token"), wayland),
+        paste: paste::spawn(
+            config::data_dir().join("portal-token"),
+            wayland,
+            paste::notify,
+        ),
         events,
         paused,
         popup: None,
