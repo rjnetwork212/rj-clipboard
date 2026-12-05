@@ -84,16 +84,20 @@ Jendela muncul di posisi mouse. Pintasan pembuka dan perilaku itu bisa diubah di
 | Ctrl+1 … Ctrl+0 | Tempel clip nomor 1–10 |
 | ↑ ↓ | Pindah pilihan |
 | Ctrl+klik, Shift+klik | Pilih beberapa |
-| F3 | Pratinjau |
-| Alt+Enter | Properti |
+| F3, lalu N / P | Pratinjau, clip berikutnya / sebelumnya |
+| Alt+Enter | Properti clip atau grup (ganti nama, pindahkan) |
+| Ctrl+N | Clip baru |
+| Alt+↑, Alt+↓, Alt+Home | Ubah urutan clip |
 | Ctrl+E | Edit teks |
 | Ctrl+P | Sematkan |
 | F7 / Ctrl+F7 | Grup baru dengan / tanpa clip terpilih |
 | Ctrl+M, Ctrl+B | Potong, pindahkan ke grup yang terbuka |
 | Backspace (cari kosong) | Naik ke grup induk |
-| Delete (cari kosong), Ctrl+Delete | Hapus |
+| Delete (cari kosong), Ctrl+Delete | Hapus (minta konfirmasi) |
 | Ctrl+Space | Selalu di atas |
 | Esc | Tutup dialog, kosongkan cari, tutup jendela |
+
+Ukuran jendela diingat. Kalau menempel gagal, muncul notifikasi desktop.
 
 Menu lainnya ada di tombol ☰ dan klik kanan. Baris perintah: `rj-clipboard --help`.
 Pasang `rj-clipboard paste-id N` pada pintasan desktop untuk pintasan per clip.

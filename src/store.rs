@@ -30,6 +30,7 @@ pub enum Error {
     Io(std::io::Error),
     BadFile,
     TooLarge,
+    TooLong,
 }
 
 impl std::fmt::Display for Error {
@@ -39,6 +40,10 @@ impl std::fmt::Display for Error {
             Error::Io(e) => write!(f, "{e}"),
             Error::BadFile => write!(f, "bukan file ekspor RJ Clipboard yang valid"),
             Error::TooLarge => write!(f, "ekspor melebihi 512 MB; pilih sebagian clip"),
+            Error::TooLong => write!(
+                f,
+                "ada judul/nama grup terlalu panjang atau grup terlalu dalam"
+            ),
         }
     }
 }
@@ -64,6 +69,8 @@ pub struct Clip {
     pub text: String,
     pub pinned: bool,
     pub group: Option<i64>,
+    /// never removed by the history limits
+    pub keep: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -80,7 +87,11 @@ struct ExportClip {
     title: String,
     #[serde(default)]
     pinned: bool,
+    #[serde(default)]
+    keep: bool,
     used: Option<f64>,
+    #[serde(default)]
+    rank: Option<f64>,
     #[serde(default)]
     group: Vec<String>,
 }
@@ -89,6 +100,10 @@ struct ExportClip {
 struct ExportFile {
     rj_clipboard: u32,
     clips: Vec<ExportClip>,
+}
+
+fn within_limits(title: &str, group: &[String]) -> bool {
+    title.len() <= MAX_NAME && group.len() <= 32 && group.iter().all(|g| g.len() <= MAX_NAME)
 }
 
 pub fn now() -> f64 {
@@ -156,10 +171,18 @@ fn row_to_clip(row: &rusqlite::Row<'_>) -> rusqlite::Result<Clip> {
         text: row.get(2)?,
         pinned: row.get(3)?,
         group: row.get(4)?,
+        keep: row.get(5)?,
     })
 }
 
-const CLIP_COLUMNS: &str = "id, title, text, pinned, group_id";
+const CLIP_COLUMNS: &str = "id, title, text, pinned, group_id, keep";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Move {
+    Up,
+    Down,
+    Top,
+}
 
 pub struct Store {
     db: Connection,
@@ -204,6 +227,17 @@ impl Store {
                  target TEXT NOT NULL, data BLOB NOT NULL,
                  PRIMARY KEY(clip_id, target));",
         )?;
+        // added after 0.1.0; popup and daemon may both try, so check after a failure
+        for (column, kind) in [("keep", "INTEGER NOT NULL DEFAULT 0"), ("rank", "REAL")] {
+            let present = || db.prepare(&format!("SELECT {column} FROM clips")).is_ok();
+            if !present()
+                && let Err(error) =
+                    db.execute_batch(&format!("ALTER TABLE clips ADD COLUMN {column} {kind}"))
+                && !present()
+            {
+                return Err(error.into());
+            }
+        }
         Ok(Self { db })
     }
 
@@ -264,8 +298,10 @@ impl Store {
             return Ok(None);
         }
         if let Some(id) = self.find(formats)? {
-            self.db
-                .execute("UPDATE clips SET used=?1 WHERE id=?2", params![used, id])?;
+            self.db.execute(
+                "UPDATE clips SET used=?1, rank=NULL WHERE id=?2",
+                params![used, id],
+            )?;
             return Ok(Some(id));
         }
         // When an app exits, the desktop re-offers a reduced copy of its clipboard.
@@ -290,6 +326,22 @@ impl Store {
         let id = self.insert(formats, used)?;
         tx.commit()?;
         Ok(Some(id))
+    }
+
+    /// A clip typed by hand. An identical one is left where it is: `(id, false)`.
+    pub fn create(&self, text: &str, group: Option<i64>) -> Result<Option<(i64, bool)>> {
+        let formats = text_formats(text);
+        if !Self::worth_keeping(&formats) {
+            return Ok(None);
+        }
+        if let Some(id) = self.find(&formats)? {
+            return Ok(Some((id, false)));
+        }
+        let tx = self.db.unchecked_transaction()?;
+        let id = self.insert(&formats, now())?;
+        self.set_group(id, group)?;
+        tx.commit()?;
+        Ok(Some((id, true)))
     }
 
     pub fn get(&self, id: i64) -> Result<Option<Clip>> {
@@ -333,7 +385,7 @@ impl Store {
             (None, false) => "WHERE ?1 IS NULL",
         };
         let sql = format!(
-            "SELECT {CLIP_COLUMNS} FROM clips {filter} ORDER BY pinned DESC, used DESC, id DESC"
+            "SELECT {CLIP_COLUMNS} FROM clips {filter} ORDER BY pinned DESC, COALESCE(rank, used) DESC, id DESC"
         );
         let mut statement = self.db.prepare(&sql)?;
         let mut found = Vec::new();
@@ -358,8 +410,10 @@ impl Store {
     }
 
     pub fn touch(&self, id: i64) -> Result<()> {
-        self.db
-            .execute("UPDATE clips SET used=?1 WHERE id=?2", params![now(), id])?;
+        self.db.execute(
+            "UPDATE clips SET used=?1, rank=NULL WHERE id=?2",
+            params![now(), id],
+        )?;
         Ok(())
     }
 
@@ -379,6 +433,68 @@ impl Store {
             "UPDATE clips SET pinned=?1 WHERE id=?2",
             params![pinned, id],
         )?;
+        Ok(())
+    }
+
+    pub fn set_keep(&self, id: i64, keep: bool) -> Result<()> {
+        self.db
+            .execute("UPDATE clips SET keep=?1 WHERE id=?2", params![keep, id])?;
+        Ok(())
+    }
+
+    fn number(&self, id: i64, column: &str) -> Result<f64> {
+        let sql = format!("SELECT {column} FROM clips WHERE id=?1");
+        Ok(self.db.query_row(&sql, [id], |r| r.get(0))?)
+    }
+
+    fn set_rank(&self, id: i64, rank: f64) -> Result<()> {
+        self.db
+            .execute("UPDATE clips SET rank=?1 WHERE id=?2", params![rank, id])?;
+        Ok(())
+    }
+
+    /// Reorder within the clip's own list. Pinned clips stay above the others.
+    pub fn move_clip(&self, id: i64, to: Move) -> Result<()> {
+        let Some(clip) = self.get(id)? else {
+            return Ok(());
+        };
+        let mut list = self.search("", clip.group, usize::MAX)?;
+        list.retain(|c| c.pinned == clip.pinned);
+        let Some(at) = list.iter().position(|c| c.id == id) else {
+            return Ok(());
+        };
+        let other = match to {
+            Move::Up | Move::Top if at == 0 => return Ok(()),
+            Move::Up => &list[at - 1],
+            Move::Top => &list[0],
+            Move::Down => match list.get(at + 1) {
+                Some(other) => other,
+                None => return Ok(()),
+            },
+        };
+        const AT: &str = "COALESCE(rank, used)";
+        let (mine, theirs) = (self.number(id, AT)?, self.number(other.id, AT)?);
+        let tx = self.db.unchecked_transaction()?;
+        match to {
+            Move::Top => self.set_rank(id, now().max(theirs + 0.001))?,
+            // trade places; equal positions (imports) need a nudge to change the order
+            Move::Up => {
+                self.set_rank(
+                    id,
+                    if mine == theirs {
+                        theirs + 0.001
+                    } else {
+                        theirs
+                    },
+                )?;
+                self.set_rank(other.id, mine)?;
+            }
+            Move::Down => {
+                self.set_rank(id, theirs)?;
+                self.set_rank(other.id, if mine == theirs { mine + 0.001 } else { mine })?;
+            }
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -410,6 +526,7 @@ impl Store {
             self.set_title(other, title)?;
             self.set_pinned(other, old.pinned || kept.pinned)?;
             self.set_group(other, old.group.or(kept.group))?;
+            self.set_keep(other, old.keep || kept.keep)?;
             self.delete(id)?;
             self.touch(other)?;
             return Ok(other);
@@ -426,9 +543,9 @@ impl Store {
         Ok(id)
     }
 
-    /// Drop old clips. Pinned and grouped clips are kept.
+    /// Drop old clips. Pinned, grouped and protected clips are kept.
     pub fn prune(&self, max_clips: u32, expire_days: u32) -> Result<()> {
-        const LOOSE: &str = "pinned=0 AND group_id IS NULL";
+        const LOOSE: &str = "pinned=0 AND keep=0 AND group_id IS NULL";
         if expire_days > 0 {
             self.db.execute(
                 &format!("DELETE FROM clips WHERE {LOOSE} AND used<?1"),
@@ -478,6 +595,36 @@ impl Store {
 
     pub fn group(&self, id: i64) -> Result<Option<Group>> {
         Ok(self.query_groups("WHERE id=?1", [id])?.pop())
+    }
+
+    pub fn rename_group(&self, id: i64, name: &str) -> Result<()> {
+        self.db
+            .execute("UPDATE groups SET name=?1 WHERE id=?2", params![name, id])?;
+        Ok(())
+    }
+
+    /// Whether `id` is `ancestor` or lies somewhere below it.
+    pub fn is_within(&self, mut id: Option<i64>, ancestor: i64) -> Result<bool> {
+        while let Some(current) = id {
+            if current == ancestor {
+                return Ok(true);
+            }
+            id = self.group(current)?.and_then(|g| g.parent);
+        }
+        Ok(false)
+    }
+
+    /// A move into itself or its own subgroup is ignored: it would orphan the tree.
+    pub fn move_group(&self, id: i64, parent: Option<i64>) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        if !self.is_within(parent, id)? {
+            self.db.execute(
+                "UPDATE groups SET parent=?1 WHERE id=?2",
+                params![parent, id],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Remove a group; its clips and subgroups move to its parent.
@@ -534,9 +681,15 @@ impl Store {
         let mut clips = Vec::new();
         for id in ids {
             let Some(clip) = self.get(id)? else { continue };
-            let used: f64 = self
-                .db
-                .query_row("SELECT used FROM clips WHERE id=?1", [id], |r| r.get(0))?;
+            let used = self.number(id, "used")?;
+            let rank: Option<f64> =
+                self.db
+                    .query_row("SELECT rank FROM clips WHERE id=?1", [id], |r| r.get(0))?;
+            let group = self.group_path(clip.group)?;
+            // never write a backup that import would reject
+            if !within_limits(&clip.title, &group) {
+                return Err(Error::TooLong);
+            }
             clips.push(ExportClip {
                 formats: self
                     .formats(id)?
@@ -545,8 +698,10 @@ impl Store {
                     .collect(),
                 title: clip.title,
                 pinned: clip.pinned,
+                keep: clip.keep,
                 used: Some(used),
-                group: self.group_path(clip.group)?,
+                rank,
+                group,
             });
         }
         let count = clips.len();
@@ -578,10 +733,7 @@ impl Store {
                 .map(|(t, d)| B64.decode(d).map(|d| (t.clone(), d)))
                 .collect::<std::result::Result<Formats, _>>()
                 .map_err(|_| Error::BadFile)?;
-            if clip.group.len() > 32
-                || clip.title.len() > MAX_NAME
-                || clip.group.iter().any(|g| g.len() > MAX_NAME)
-            {
+            if !within_limits(&clip.title, &clip.group) {
                 return Err(Error::BadFile);
             }
             parsed.push((formats, clip));
@@ -596,6 +748,10 @@ impl Store {
             let id = self.insert(&formats, used)?;
             self.set_title(id, &clip.title)?;
             self.set_pinned(id, clip.pinned)?;
+            self.set_keep(id, clip.keep)?;
+            if let Some(rank) = clip.rank.filter(|r| r.is_finite()) {
+                self.set_rank(id, rank)?;
+            }
             self.set_group(id, self.ensure_group(&clip.group)?)?;
             count += 1;
         }
@@ -716,6 +872,93 @@ mod tests {
     }
 
     #[test]
+    fn protected_clips_survive_pruning() {
+        let s = Store::memory().unwrap();
+        let a = add(&s, "a", 1.0);
+        add(&s, "b", 2.0);
+        s.set_keep(a, true).unwrap();
+        s.prune(0, 1).unwrap();
+        assert_eq!(texts(&s, ""), ["a"]);
+    }
+
+    #[test]
+    fn clips_reorder_within_their_pin_class() {
+        let s = Store::memory().unwrap();
+        let a = add(&s, "a", 1.0);
+        add(&s, "b", 1.0); // equal times must still move
+        let c = add(&s, "c", 3.0);
+        assert_eq!(texts(&s, ""), ["c", "b", "a"]);
+        s.move_clip(a, Move::Up).unwrap();
+        assert_eq!(texts(&s, ""), ["c", "a", "b"]);
+        s.move_clip(a, Move::Down).unwrap();
+        assert_eq!(texts(&s, ""), ["c", "b", "a"]);
+        s.move_clip(a, Move::Top).unwrap();
+        assert_eq!(texts(&s, ""), ["a", "c", "b"]);
+        s.set_pinned(c, true).unwrap();
+        s.move_clip(a, Move::Up).unwrap();
+        assert_eq!(texts(&s, ""), ["c", "a", "b"]);
+    }
+
+    #[test]
+    fn reordering_never_changes_what_expires() {
+        let s = Store::memory().unwrap();
+        let old = add(&s, "lama", 1.0);
+        s.set_keep(old, true).unwrap();
+        let fresh = add(&s, "baru", now());
+        s.move_clip(fresh, Move::Down).unwrap();
+        assert_eq!(texts(&s, ""), ["lama", "baru"]);
+        s.prune(0, 7).unwrap();
+        assert_eq!(texts(&s, ""), ["lama", "baru"]);
+        // copying it again returns it to the top
+        add(&s, "baru", now());
+        assert_eq!(texts(&s, ""), ["baru", "lama"]);
+    }
+
+    #[test]
+    fn export_refuses_what_import_would_reject() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::memory().unwrap();
+        let a = add(&s, "a", 1.0);
+        s.set_title(a, &"x".repeat(MAX_NAME + 1)).unwrap();
+        assert!(s.export(&dir.path().join("x.json"), None).is_err());
+    }
+
+    #[test]
+    fn groups_rename_and_move_without_cycles() {
+        let s = Store::memory().unwrap();
+        let outer = s.add_group("luar", None).unwrap();
+        let inner = s.add_group("dalam", Some(outer)).unwrap();
+        s.rename_group(inner, "isi").unwrap();
+        s.move_group(outer, Some(inner)).unwrap();
+        s.move_group(outer, Some(outer)).unwrap();
+        assert_eq!(s.group_path(Some(inner)).unwrap(), ["luar", "isi"]);
+        s.move_group(inner, None).unwrap();
+        assert_eq!(s.group_path(Some(inner)).unwrap(), ["isi"]);
+    }
+
+    #[test]
+    fn database_from_0_1_0_gains_the_new_column() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clips.db");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE clips(
+                     id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT UNIQUE NOT NULL,
+                     used REAL NOT NULL, title TEXT NOT NULL DEFAULT '',
+                     text TEXT NOT NULL DEFAULT '', pinned INTEGER NOT NULL DEFAULT 0,
+                     group_id INTEGER);
+                 INSERT INTO clips(hash, used, text) VALUES('h', 1, 'lama');",
+            )
+            .unwrap();
+        for _ in 0..2 {
+            let store = Store::open(&path).unwrap();
+            assert!(!store.search("", None, 9).unwrap()[0].keep);
+            store.move_clip(1, Move::Top).unwrap();
+        }
+    }
+
+    #[test]
     fn edit_replaces_formats_or_merges() {
         let s = Store::memory().unwrap();
         let mut rich = text("lama");
@@ -742,6 +985,7 @@ mod tests {
         s.set_group(a, Some(group)).unwrap();
         s.set_title(a, "judul").unwrap();
         s.set_pinned(a, true).unwrap();
+        s.set_keep(a, true).unwrap();
         assert_eq!(s.export(&path, None).unwrap(), 1);
         assert_eq!(
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
@@ -752,6 +996,7 @@ mod tests {
         assert_eq!(other.import(&path).unwrap(), 1);
         let clip = other.search("a", None, 9).unwrap().remove(0);
         assert_eq!((clip.title.as_str(), clip.pinned), ("judul", true));
+        assert!(clip.keep);
         assert_eq!(other.group_path(clip.group).unwrap(), ["g"]);
         other.set_title(clip.id, "tetap").unwrap();
         assert_eq!(other.import(&path).unwrap(), 0);
