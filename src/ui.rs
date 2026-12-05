@@ -15,6 +15,7 @@ const MIN_SIZE: [f32; 2] = [320.0, 360.0];
 const MAX_PIXELS: u64 = 40_000_000;
 const CONTROL: f32 = 44.0;
 const ROW: f32 = 52.0;
+const TEXT_ROW: f32 = 34.0;
 
 /// Colors and sizes from the design. The accent is `hyperlink_color`.
 pub fn theme(ctx: &egui::Context) {
@@ -136,8 +137,8 @@ pub struct Options {
 pub enum Tab {
     #[default]
     General,
-    History,
     Sync,
+    Advanced,
 }
 
 #[derive(Default)]
@@ -395,10 +396,12 @@ fn row(
     title: &str,
     detail: &str,
     image: Option<&egui::TextureHandle>,
+    pinned: bool,
     selected: bool,
 ) -> egui::Response {
     use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
-    let size = vec2(ui.available_width(), ROW);
+    let height = if image.is_some() { ROW } else { TEXT_ROW };
+    let size = vec2(ui.available_width(), height);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     // painted text is invisible to screen readers: put all of it in the label
     response.widget_info(|| {
@@ -427,18 +430,18 @@ fn row(
         )
     };
     let painter = ui.painter();
-    painter.rect(rect, 16, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
+    painter.rect(rect, 10, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
     if response.has_focus() {
         // on the accent fill only the background color has enough contrast
         let ring = if selected { text } else { v.text_color() };
         painter.rect_stroke(
             rect.shrink(3.0),
-            13,
+            7,
             Stroke::new(2.0, ring),
             StrokeKind::Inside,
         );
     }
-    let badge = Rect::from_center_size(pos2(rect.left() + 21.0, rect.center().y), vec2(22.0, 22.0));
+    let badge = Rect::from_center_size(pos2(rect.left() + 21.0, rect.center().y), vec2(20.0, 20.0));
     if !key.is_empty() {
         painter.rect_stroke(badge, 4, Stroke::new(1.0, border), StrokeKind::Inside);
         painter.text(
@@ -459,12 +462,16 @@ fn row(
         painter.image(texture.id(), fitted, full, Color32::WHITE);
         left = area.right() + 12.0;
     }
-    let width = rect.right() - 10.0 - left;
-    let top = line(ui, title, 14.0, text, width);
-    let bottom = line(ui, detail, 12.0, sub, width);
-    ui.painter().galley(pos2(left, rect.top() + 8.0), top, text);
-    ui.painter()
-        .galley(pos2(left, rect.bottom() - 22.0), bottom, sub);
+    let mut right = rect.right() - 10.0;
+    if pinned {
+        // the only state worth showing in the row; the rest is in the label
+        let dot = pos2(right - 4.0, rect.center().y);
+        painter.circle_filled(dot, 4.0, if selected { text } else { v.hyperlink_color });
+        right -= 16.0;
+    }
+    let galley = line(ui, title, 14.0, text, right - left);
+    let top = rect.center().y - galley.size().y / 2.0;
+    ui.painter().galley(pos2(left, top), galley, text);
     response
 }
 
@@ -1177,63 +1184,30 @@ impl App {
         choices
     }
 
-    fn menu(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-        fn item(ui: &mut egui::Ui, actions: &mut Vec<Action>, text: &str, action: Action) {
-            if ui.button(text).clicked() {
-                actions.push(action);
-                ui.close();
-            }
-        }
-        fn keyed(
-            ui: &mut egui::Ui,
-            actions: &mut Vec<Action>,
-            text: egui::RichText,
-            keys: &str,
-            action: Action,
-        ) {
-            if ui
-                .add(egui::Button::new(text).shortcut_text(keys))
-                .clicked()
-            {
-                actions.push(action);
-                ui.close();
-            }
-        }
-        ui.set_min_width(260.0);
-        // the longest menu has to fit in the 560 px window
-        let spacing = ui.spacing_mut();
-        spacing.interact_size.y = 20.0;
-        spacing.button_padding.y = 2.0;
-        spacing.item_spacing.y = 2.0;
+    /// Right-click on a row: the everyday actions, the rest under "Lainnya".
+    fn item_menu(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        ui.set_min_width(220.0);
         let clips = self.selected_clips();
         let activate = |plain, transform| Action::Activate { plain, transform };
+        if matches!(self.items.get(self.cursor), Some(Item::Group(_))) {
+            keyed(ui, actions, "Buka".into(), "Enter", activate(false, None));
+            keyed(
+                ui,
+                actions,
+                "Ganti nama / pindah…".into(),
+                "Alt+Enter",
+                Action::Properties,
+            );
+        }
         if !clips.is_empty() {
-            let paste = activate(false, None);
-            keyed(ui, actions, "Tempel".into(), "Enter", paste);
-            let plain = activate(true, None);
+            keyed(ui, actions, "Tempel".into(), "Enter", activate(false, None));
             keyed(
                 ui,
                 actions,
                 "Tempel teks polos".into(),
                 "Shift+Enter",
-                plain,
+                activate(true, None),
             );
-            ui.menu_button("Tempel khusus", |ui| {
-                for name in transform::NAMES {
-                    item(ui, actions, name, activate(false, Some(name.to_string())));
-                }
-            });
-            ui.separator();
-            keyed(ui, actions, "Pratinjau".into(), "F3", Action::Preview);
-            keyed(ui, actions, "Edit teks".into(), "Ctrl+E", Action::Edit);
-            keyed(
-                ui,
-                actions,
-                "Properti".into(),
-                "Alt+Enter",
-                Action::Properties,
-            );
-            ui.separator();
             keyed(
                 ui,
                 actions,
@@ -1241,7 +1215,36 @@ impl App {
                 "Ctrl+P",
                 Action::TogglePin,
             );
-            keyed(ui, actions, "Potong".into(), "Ctrl+M", Action::Cut);
+            keyed(ui, actions, "Edit".into(), "Ctrl+E", Action::Edit);
+        }
+        if !self.selected.is_empty() {
+            let danger = egui::RichText::new("Hapus").color(ui.visuals().error_fg_color);
+            keyed(ui, actions, danger, "Delete", Action::Delete);
+        }
+        if clips.is_empty() {
+            return;
+        }
+        ui.menu_button("Lainnya", |ui| {
+            ui.set_min_width(220.0);
+            keyed(ui, actions, "Pratinjau".into(), "F3", Action::Preview);
+            ui.menu_button("Tempel khusus", |ui| {
+                for name in transform::NAMES {
+                    item(ui, actions, name, activate(false, Some(name.to_string())));
+                }
+            });
+            keyed(
+                ui,
+                actions,
+                "Judul dan properti…".into(),
+                "Alt+Enter",
+                Action::Properties,
+            );
+            ui.menu_button("Pindah ke grup", |ui| {
+                item(ui, actions, "(tanpa grup)", Action::MoveTo(None));
+                for (id, path) in self.group_choices(None) {
+                    item(ui, actions, &path, Action::MoveTo(Some(id)));
+                }
+            });
             if self.query.is_empty() {
                 ui.menu_button("Urutan", |ui| {
                     for (text, keys, to) in [
@@ -1253,50 +1256,33 @@ impl App {
                     }
                 });
             }
-            ui.menu_button("Pindah ke grup", |ui| {
-                item(ui, actions, "(tanpa grup)", Action::MoveTo(None));
-                for (id, path) in self.group_choices(None) {
-                    item(ui, actions, &path, Action::MoveTo(Some(id)));
-                }
-            });
             if !self.config.sync_peers.is_empty() {
                 item(ui, actions, "Kirim ke komputer lain", Action::Send);
             }
             item(ui, actions, "Ekspor yang dipilih…", Action::ExportSelected);
-        }
-        if matches!(self.items.get(self.cursor), Some(Item::Group(_))) {
-            let text = "Properti grup".into();
-            keyed(ui, actions, text, "Alt+Enter", Action::Properties);
-        }
-        if !self.cut.is_empty() {
-            let here = Action::PasteHere;
-            keyed(ui, actions, "Pindahkan ke sini".into(), "Ctrl+B", here);
-        }
-        if !self.selected.is_empty() {
-            let danger = egui::RichText::new("Hapus").color(ui.visuals().error_fg_color);
-            keyed(ui, actions, danger, "Delete", Action::Delete);
-            ui.separator();
-        }
-        let new_group = Action::NewGroup {
-            with_selection: !clips.is_empty(),
-        };
+        });
+    }
+
+    /// The ☰ button: things that are not about one clip.
+    fn main_menu(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        ui.set_min_width(220.0);
         keyed(ui, actions, "Clip baru…".into(), "Ctrl+N", Action::NewClip);
-        keyed(ui, actions, "Grup baru…".into(), "F7", new_group);
-        item(ui, actions, "Ekspor semua…", Action::ExportAll);
-        item(ui, actions, "Impor…", Action::Import);
+        let new_group = Action::NewGroup {
+            with_selection: false,
+        };
+        keyed(ui, actions, "Grup baru…".into(), "Ctrl+F7", new_group);
         let pause = if self.paused {
             "Lanjutkan perekaman"
         } else {
             "Jeda perekaman"
         };
         item(ui, actions, pause, Action::Pause);
-        let top = if self.config.always_on_top {
-            "Selalu di atas: ya"
-        } else {
-            "Selalu di atas: tidak"
-        };
-        item(ui, actions, top, Action::ToggleOnTop);
-        item(ui, actions, "Opsi…", Action::Options);
+        ui.menu_button("Cadangan", |ui| {
+            item(ui, actions, "Ekspor semua…", Action::ExportAll);
+            item(ui, actions, "Impor…", Action::Import);
+        });
+        item(ui, actions, "Pengaturan…", Action::Options);
+        ui.separator();
         item(ui, actions, "Keluar", Action::Quit);
     }
 
@@ -1313,13 +1299,19 @@ impl App {
                 ui.weak(hint);
             });
         }
-        ui.spacing_mut().item_spacing.y = 6.0;
+        ui.spacing_mut().item_spacing.y = 3.0;
         let items = self.items.clone();
         let mut number = 0;
         for (index, item) in items.iter().enumerate() {
             let selected = self.selected.contains(&index);
-            let (key, title, detail, image) = match item {
-                Item::Group(g) => ("▸".to_string(), g.name.clone(), "Grup".to_string(), None),
+            let (key, title, detail, image, pinned) = match item {
+                Item::Group(g) => (
+                    "▸".to_string(),
+                    g.name.clone(),
+                    "Grup".to_string(),
+                    None,
+                    false,
+                ),
                 Item::Clip(c) => {
                     number += 1;
                     let key = if number <= 10 {
@@ -1332,10 +1324,11 @@ impl App {
                         .is_empty()
                         .then(|| self.texture(ui.ctx(), c.id))
                         .flatten();
-                    (key, one_line(c), kind(c, image.is_some()), image)
+                    let detail = kind(c, image.is_some());
+                    (key, one_line(c), detail, image, c.pinned)
                 }
             };
-            let response = row(ui, &key, &title, &detail, image.as_ref(), selected);
+            let response = row(ui, &key, &title, &detail, image.as_ref(), pinned, selected);
             if selected && self.scroll && index == self.cursor {
                 response.scroll_to_me(None);
                 self.scroll = false;
@@ -1360,7 +1353,7 @@ impl App {
                     transform: None,
                 });
             }
-            response.context_menu(|ui| self.menu(ui, actions));
+            response.context_menu(|ui| self.item_menu(ui, actions));
         }
         if self.more
             && ui
@@ -1607,7 +1600,7 @@ impl App {
                     |ui| {
                         let button = egui::Button::new("☰").min_size(egui::vec2(CONTROL, CONTROL));
                         egui::containers::menu::MenuButton::from_button(button)
-                            .ui(ui, |ui| self.menu(ui, &mut actions));
+                            .ui(ui, |ui| self.main_menu(ui, &mut actions));
                         let search = ui.add(
                             egui::TextEdit::singleline(&mut self.query)
                                 .hint_text("Cari…  (/regex)")
@@ -1651,13 +1644,7 @@ impl App {
                     .show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
-                            for hint in [
-                                "Enter tempel",
-                                "Shift+Enter polos",
-                                "F3 pratinjau",
-                                "Ctrl+1–0",
-                                "Esc tutup",
-                            ] {
+                            for hint in ["Enter tempel", "Klik kanan untuk menu", "Esc tutup"] {
                                 ui.label(egui::RichText::new(hint).small().weak());
                             }
                         });
@@ -1674,6 +1661,29 @@ impl App {
             self.apply(action);
         }
         self.dialogs(&ctx);
+    }
+}
+
+fn item(ui: &mut egui::Ui, actions: &mut Vec<Action>, text: &str, action: Action) {
+    if ui.button(text).clicked() {
+        actions.push(action);
+        ui.close();
+    }
+}
+
+fn keyed(
+    ui: &mut egui::Ui,
+    actions: &mut Vec<Action>,
+    text: egui::RichText,
+    keys: &str,
+    action: Action,
+) {
+    if ui
+        .add(egui::Button::new(text).shortcut_text(keys))
+        .clicked()
+    {
+        actions.push(action);
+        ui.close();
     }
 }
 
@@ -1733,8 +1743,8 @@ fn options_form(ui: &mut egui::Ui, o: &mut Options, recording: &mut bool) {
     ui.horizontal(|ui| {
         for (tab, name) in [
             (Tab::General, "Umum"),
-            (Tab::History, "Riwayat"),
             (Tab::Sync, "Sinkronisasi"),
+            (Tab::Advanced, "Lanjutan"),
         ] {
             ui.selectable_value(&mut o.tab, tab, name);
         }
@@ -1747,9 +1757,7 @@ fn options_form(ui: &mut egui::Ui, o: &mut Options, recording: &mut bool) {
     let c = &mut o.draft;
     match o.tab {
         Tab::General => {
-            let id = ui
-                .label("Pintasan pembuka (GNOME), contoh <Control>grave atau <Super>v")
-                .id;
+            let id = ui.label("Pintasan untuk membuka").id;
             ui.horizontal(|ui| {
                 ui.text_edit_singleline(&mut c.hotkey).labelled_by(id);
                 let label = if *recording {
@@ -1761,39 +1769,40 @@ fn options_form(ui: &mut egui::Ui, o: &mut Options, recording: &mut bool) {
                     *recording = !*recording;
                 }
             });
-            ui.checkbox(&mut c.follow_mouse, "Jendela muncul di posisi mouse");
-            ui.checkbox(&mut c.always_on_top, "Jendela selalu di atas");
+            ui.checkbox(&mut c.follow_mouse, "Buka di posisi mouse");
+            ui.checkbox(&mut c.always_on_top, "Selalu di atas jendela lain");
             ui.checkbox(&mut c.single_click_paste, "Tempel dengan satu klik");
-            field(
-                ui,
-                "Tombol tempel (kosong = hanya salin)",
-                TextEdit::singleline(&mut c.paste_keys),
-            );
-            field(
-                ui,
-                "Tombol per aplikasi, satu per baris: WM_CLASS=tombol",
-                TextEdit::multiline(&mut o.overrides),
-            );
-            ui.checkbox(
-                &mut c.release_session,
-                "Tutup sesi remote setelah menempel (Wayland)",
-            );
-        }
-        Tab::History => {
             number(
                 ui,
-                "Maksimum clip (0 = tak terbatas)",
+                "Simpan paling banyak (0 = tak terbatas)",
                 egui::DragValue::new(&mut c.max_clips).range(0..=100_000),
             );
             number(
                 ui,
-                "Hapus setelah N hari (0 = tidak)",
+                "Hapus clip lebih tua dari N hari (0 = tidak)",
                 egui::DragValue::new(&mut c.expire_days).range(0..=36_500),
+            );
+        }
+        Tab::Advanced => {
+            ui.weak("Pintasan hanya bisa dipasang di GNOME, mis. <Super>v.");
+            field(
+                ui,
+                "Jangan rekam dari aplikasi (nama kelas jendela, pisahkan koma)",
+                TextEdit::singleline(&mut o.exclude),
             );
             field(
                 ui,
-                "Abaikan aplikasi (WM_CLASS, pisahkan koma)",
-                TextEdit::singleline(&mut o.exclude),
+                "Tombol yang ditekan untuk menempel (kosong = hanya salin)",
+                TextEdit::singleline(&mut c.paste_keys),
+            );
+            field(
+                ui,
+                "Tombol tempel khusus aplikasi, satu per baris: aplikasi=tombol",
+                TextEdit::multiline(&mut o.overrides),
+            );
+            ui.checkbox(
+                &mut c.release_session,
+                "Lepas izin kendali keyboard setelah menempel (Wayland)",
             );
         }
         Tab::Sync => {

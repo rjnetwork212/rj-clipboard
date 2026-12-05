@@ -77,6 +77,21 @@ impl Fixture {
         self.click(item);
     }
 
+    /// Right-click the row under the cursor, then pick `path` through submenus.
+    fn row_menu(&mut self, path: &[&str]) {
+        let index = self.app().cursor;
+        let title = match &self.app().items[index] {
+            Item::Group(g) => g.name.clone(),
+            Item::Clip(c) => c.text.clone(),
+        };
+        self.harness.get_by_label_contains(&title).click_secondary();
+        self.harness.run_ok();
+        for item in path {
+            self.harness.get_by_label_contains(item).click();
+            self.harness.run_ok();
+        }
+    }
+
     fn type_text(&mut self, text: &str) {
         let event = eframe::egui::Event::Text(text.to_string());
         self.harness.input_mut().events.push(event);
@@ -234,7 +249,7 @@ fn preview_edit_and_properties() {
 #[test]
 fn options_are_saved_and_daemon_reloads() {
     let mut f = Fixture::new();
-    f.menu("Opsi…");
+    f.menu("Pengaturan…");
     match &mut f.harness.state_mut().dialog {
         Dialog::Options(o) => {
             o.draft.max_clips = 42;
@@ -271,7 +286,9 @@ fn always_on_top_toggle_is_saved() {
 fn export_and_import_through_the_menu() {
     let mut f = Fixture::new();
     let path = f.dir.path().join("out.json").display().to_string();
-    f.menu("Ekspor semua…");
+    f.click("☰");
+    f.click("Cadangan ⏵");
+    f.click("Ekspor semua…");
     match &mut f.harness.state_mut().dialog {
         Dialog::Export { path: p, .. } => p.clone_from(&path),
         _ => panic!("export dialog expected"),
@@ -287,7 +304,9 @@ fn export_and_import_through_the_menu() {
     f.chord(Modifiers::COMMAND, Key::Delete);
     f.click("Hapus");
     assert_eq!(f.texts().len(), 2);
-    f.menu("Impor…");
+    f.click("☰");
+    f.click("Cadangan ⏵");
+    f.click("Impor…");
     match &mut f.harness.state_mut().dialog {
         Dialog::Import { path: p } => p.clone_from(&path),
         _ => panic!("import dialog expected"),
@@ -300,9 +319,7 @@ fn export_and_import_through_the_menu() {
 #[test]
 fn menu_covers_transforms_pause_send_and_quit() {
     let mut f = Fixture::new();
-    f.click("☰");
-    f.click("Tempel khusus ⏵");
-    f.click("HURUF BESAR");
+    f.row_menu(&["Lainnya", "Tempel khusus", "HURUF BESAR"]);
     let id = f.id("gamma");
     assert_eq!(
         f.last(),
@@ -310,7 +327,8 @@ fn menu_covers_transforms_pause_send_and_quit() {
     );
 
     f.harness.state_mut().config.sync_peers = vec!["10.0.0.2".into()];
-    f.menu("Kirim ke komputer lain");
+    f.harness.run_ok();
+    f.row_menu(&["Lainnya", "Kirim ke komputer lain"]);
     assert_eq!(f.last(), Request::Send { ids: vec![id] });
     f.menu("Jeda perekaman");
     assert_eq!(f.last(), Request::Pause);
@@ -369,7 +387,7 @@ fn shortcut_can_be_recorded_and_is_registered() {
         log.borrow_mut().push(binding.to_string());
         Ok(None)
     });
-    f.menu("Opsi…");
+    f.menu("Pengaturan…");
     f.click("Rekam");
     f.chord(Modifiers::CTRL | Modifiers::ALT, Key::V);
     assert!(!f.app().recording);
@@ -383,7 +401,7 @@ fn shortcut_can_be_recorded_and_is_registered() {
 fn refused_shortcut_keeps_the_old_one() {
     let mut f = Fixture::new();
     f.harness.state_mut().set_hotkey = Box::new(|_| Err("tidak valid".into()));
-    f.menu("Opsi…");
+    f.menu("Pengaturan…");
     match &mut f.harness.state_mut().dialog {
         Dialog::Options(o) => o.draft.hotkey = "v".into(),
         _ => panic!("options dialog expected"),
@@ -401,7 +419,7 @@ fn refused_shortcut_keeps_the_old_one() {
 #[test]
 fn undo_in_another_tab_never_reveals_the_sync_password() {
     let mut f = Fixture::new();
-    f.menu("Opsi…");
+    f.menu("Pengaturan…");
     f.click("Sinkronisasi");
     let focus = |f: &mut Fixture, label: &str| {
         f.harness.get_all_by_label(label).last().unwrap().focus();
@@ -409,8 +427,11 @@ fn undo_in_another_tab_never_reveals_the_sync_password() {
     };
     focus(&mut f, "Kata sandi sinkronisasi (min. 16)");
     f.type_text("rahasia-sangat-panjang");
-    f.click("Riwayat");
-    focus(&mut f, "Abaikan aplikasi (WM_CLASS, pisahkan koma)");
+    f.click("Lanjutan");
+    focus(
+        &mut f,
+        "Jangan rekam dari aplikasi (nama kelas jendela, pisahkan koma)",
+    );
     f.chord(Modifiers::COMMAND, Key::Z);
     match &f.app().dialog {
         Dialog::Options(o) => {
@@ -431,7 +452,7 @@ fn delete_asks_first_and_can_be_cancelled() {
     f.key(Key::Delete);
     f.click("Batal");
     assert_eq!(f.texts().len(), 3);
-    f.menu("Hapus Delete");
+    f.row_menu(&["Hapus"]);
     f.click("Hapus");
     assert_eq!(f.texts(), ["beta", "alpha"]);
 }
@@ -466,10 +487,7 @@ fn clips_move_with_alt_arrows() {
     f.chord(Modifiers::ALT, Key::Home);
     assert_eq!(f.texts(), ["gamma", "beta", "alpha"]);
     f.key(Key::ArrowDown);
-    f.click("☰");
-    f.click("Urutan ⏵");
-    f.harness.get_by_label_contains("Naikkan").click();
-    f.harness.run_ok();
+    f.row_menu(&["Lainnya", "Urutan", "Naikkan"]);
     assert_eq!(f.texts(), ["beta", "gamma", "alpha"]);
 }
 
@@ -587,4 +605,19 @@ fn enter_in_the_group_name_saves_it() {
     f.key(Key::Enter);
     assert!(matches!(f.app().dialog, Dialog::None));
     assert!(f.texts()[0].contains('z'), "{:?}", f.texts());
+}
+
+#[test]
+fn menus_stay_short() {
+    let mut f = Fixture::new();
+    f.click("☰");
+    for gone in ["Tempel", "Potong", "Selalu di atas"] {
+        assert!(f.harness.query_by_label_contains(gone).is_none(), "{gone}");
+    }
+    f.key(Key::Escape);
+    f.row_menu(&[]);
+    for shown in ["Tempel Enter", "Sematkan", "Edit", "Hapus", "Lainnya"] {
+        f.harness.get_by_label_contains(shown);
+    }
+    assert!(f.harness.query_by_label_contains("Pratinjau").is_none());
 }

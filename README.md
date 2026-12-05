@@ -67,14 +67,14 @@ Tidak ada komputer lain yang terhubung; izin ini hanya untuk menekan tombol di k
 
 - Izin disimpan di `~/.local/share/rj-clipboard/portal-token`. Hapus file itu agar ditanya lagi.
 - Bila ditolak, tidak ditanya lagi sampai program dijalankan ulang; tekan Ctrl+V sendiri.
-- Tidak mau memberi izin: Opsi, kosongkan "Tombol tempel". Clip hanya disalin.
+- Tidak mau memberi izin: Pengaturan › Lanjutan, kosongkan "Tombol yang ditekan untuk menempel". Clip hanya disalin.
 - "Tutup sesi remote setelah menempel" menutup sesi 5 detik setelah tempel terakhir.
 
 ## Pakai
 
 Salin seperti biasa, tekan ``Ctrl+` ``, pilih, tekan Enter.
 
-Jendela muncul di posisi mouse. Pintasan pembuka dan perilaku itu bisa diubah di Opsi
+Jendela muncul di posisi mouse. Pintasan pembuka dan perilaku itu bisa diubah di Pengaturan
 (pintasan hanya untuk GNOME; kombinasi dengan Super harus diketik, mis. `<Super>v`).
 
 | Tombol | Fungsi |
@@ -99,12 +99,12 @@ Jendela muncul di posisi mouse. Pintasan pembuka dan perilaku itu bisa diubah di
 
 Ukuran jendela diingat. Kalau menempel gagal, muncul notifikasi desktop.
 
-Menu lainnya ada di tombol ☰ dan klik kanan. Baris perintah: `rj-clipboard --help`.
+Klik kanan clip untuk menu clip; tombol ☰ untuk clip baru, grup baru, cadangan, dan Pengaturan. Baris perintah: `rj-clipboard --help`.
 Pasang `rj-clipboard paste-id N` pada pintasan desktop untuk pintasan per clip.
 
 ## Sinkronisasi LAN
 
-Di Opsi kedua komputer isi kata sandi yang sama (minimal 16 karakter, buat acak). Penerima
+Di Pengaturan › Sinkronisasi kedua komputer isi kata sandi yang sama (minimal 16 karakter, buat acak). Penerima
 mencentang "Terima clip dari komputer lain"; pengirim mengisi alamat IP penerima. Port bawaan
 TCP 23443. Jam kedua komputer harus selisih kurang dari 2 menit.
 
