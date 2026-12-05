@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 const LIMIT: usize = 200;
+const SIZE: [f32; 2] = [420.0, 560.0];
 const MAX_PIXELS: u64 = 40_000_000;
 
 #[derive(Clone)]
@@ -92,12 +93,19 @@ pub enum Action {
 }
 
 pub type Daemon = Box<dyn FnMut(Request) -> Reply>;
+/// Registers the global shortcut; may return a warning.
+pub type SetHotkey = Box<dyn FnMut(&str) -> Result<Option<String>, String>>;
 
 pub struct App {
     pub store: Store,
     pub config: Config,
     config_path: PathBuf,
     daemon: Daemon,
+    pub set_hotkey: SetHotkey,
+    /// Waiting for the user to press the new shortcut
+    pub recording: bool,
+    place: Option<crate::x11::Placement>,
+    frames: u8,
     pub query: String,
     pub group: Option<i64>,
     pub items: Vec<Item>,
@@ -195,6 +203,10 @@ impl App {
 
             config_path,
             daemon,
+            set_hotkey: Box::new(|binding| crate::hotkey::set(Some(binding))),
+            recording: false,
+            place: None,
+            frames: 0,
             query: String::new(),
             group: None,
             items: Vec::new(),
@@ -505,6 +517,17 @@ impl App {
             }
             Dialog::Options(options) => {
                 let mut config = options.draft;
+                config.hotkey = config.hotkey.trim().to_string();
+                let mut note = String::new();
+                if !self.broken_config && config.hotkey != self.config.hotkey {
+                    match (self.set_hotkey)(&config.hotkey) {
+                        Ok(warning) => note = warning.unwrap_or_default(),
+                        Err(error) => {
+                            note = format!("Pintasan tidak diubah: {error}");
+                            config.hotkey.clone_from(&self.config.hotkey);
+                        }
+                    }
+                }
                 config.exclude_apps = list(&options.exclude);
                 config.sync_peers = list(&options.peers);
                 config.app_paste_keys = options
@@ -514,7 +537,7 @@ impl App {
                     .map(|(a, k)| (a.trim().to_string(), k.trim().to_string()))
                     .collect::<BTreeMap<_, _>>();
                 self.config = config;
-                self.message.clear();
+                self.message = note;
                 self.save_config();
             }
             Dialog::Export { path, ids } => {
@@ -544,7 +567,42 @@ impl App {
         }
     }
 
+    /// Turn the next key press into the new shortcut.
+    fn record(&mut self, ctx: &egui::Context) {
+        let pressed = ctx.input_mut(|i| {
+            let found = i.events.iter().find_map(|e| match e {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => Some((*key, *modifiers)),
+                _ => None,
+            });
+            // keep the recorded press away from text fields and shortcuts
+            if found.is_some() {
+                i.events
+                    .retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_)));
+            }
+            found
+        });
+        let Some((key, modifiers)) = pressed else {
+            return;
+        };
+        self.recording = false;
+        if key == Key::Escape {
+            return;
+        }
+        if let Dialog::Options(options) = &mut self.dialog {
+            options.draft.hotkey = accelerator(key, modifiers);
+        }
+    }
+
     fn keys(&mut self, ctx: &egui::Context) {
+        if self.recording {
+            self.record(ctx);
+            return;
+        }
         let press = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
         if press(Modifiers::NONE, Key::Escape) {
             self.escape();
@@ -845,7 +903,7 @@ impl App {
                         ui.heading("Grup baru");
                         ui.text_edit_singleline(name).request_focus();
                     }
-                    Dialog::Options(o) => options_form(ui, o),
+                    Dialog::Options(o) => options_form(ui, o, &mut self.recording),
                     Dialog::Export { path, .. } => {
                         ui.heading("Ekspor ke file");
                         ui.text_edit_singleline(path);
@@ -876,6 +934,9 @@ impl App {
             self.confirm();
         } else if cancel {
             self.dialog = Dialog::None;
+        }
+        if !matches!(self.dialog, Dialog::Options(_)) {
+            self.recording = false;
         }
     }
 
@@ -930,9 +991,56 @@ impl App {
     }
 }
 
-fn options_form(ui: &mut egui::Ui, o: &mut Options) {
+/// GNOME notation for a key press, e.g. "<Control><Shift>v".
+fn accelerator(key: Key, modifiers: Modifiers) -> String {
+    let mut out = String::new();
+    for (held, name) in [
+        (modifiers.ctrl, "<Control>"),
+        (modifiers.alt, "<Alt>"),
+        (modifiers.shift, "<Shift>"),
+    ] {
+        if held {
+            out.push_str(name);
+        }
+    }
+    let name = match key {
+        Key::Backtick => "grave".to_string(),
+        Key::Space => "space".to_string(),
+        Key::Minus => "minus".to_string(),
+        Key::Equals => "equal".to_string(),
+        Key::Comma => "comma".to_string(),
+        Key::Period => "period".to_string(),
+        Key::Slash => "slash".to_string(),
+        Key::Semicolon => "semicolon".to_string(),
+        Key::Insert => "Insert".to_string(),
+        other => {
+            let name = other.name();
+            if name.len() == 1 {
+                name.to_lowercase()
+            } else {
+                name.to_string()
+            }
+        }
+    };
+    out + &name
+}
+
+fn options_form(ui: &mut egui::Ui, o: &mut Options, recording: &mut bool) {
     ui.heading("Opsi");
     let c = &mut o.draft;
+    ui.label("Pintasan pembuka (GNOME), contoh <Control>grave atau <Super>v");
+    ui.horizontal(|ui| {
+        ui.text_edit_singleline(&mut c.hotkey);
+        let label = if *recording {
+            "Tekan tombol… (Esc batal)"
+        } else {
+            "Rekam"
+        };
+        if ui.button(label).clicked() {
+            *recording = !*recording;
+        }
+    });
+    ui.checkbox(&mut c.follow_mouse, "Jendela muncul di posisi mouse");
     ui.horizontal(|ui| {
         ui.add(egui::DragValue::new(&mut c.max_clips).range(0..=100_000));
         ui.label("Maksimum clip (0 = tak terbatas)");
@@ -995,6 +1103,18 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.draw(ui);
         let ctx = ui.ctx().clone();
+        // move after mapping: the window manager may place it elsewhere first
+        if self.frames < 3 {
+            self.frames += 1;
+            if let Some(place) = &self.place {
+                let scale = ctx.pixels_per_point();
+                let size = ((SIZE[0] * scale) as i32, (SIZE[1] * scale) as i32);
+                let (x, y) = crate::x11::window_origin(place, size);
+                let origin = egui::pos2(x as f32 / scale, y as f32 / scale);
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(origin));
+            }
+            ctx.request_repaint();
+        }
         match ctx.input(|i| i.viewport().focused) {
             Some(true) => self.had_focus = true,
             Some(false) if self.had_focus && !self.config.always_on_top => self.close = true,
@@ -1018,7 +1138,7 @@ impl eframe::App for App {
 }
 
 /// Open the window and block until it closes.
-pub fn run(position: Option<(f32, f32)>) -> Result<(), String> {
+pub fn run() -> Result<(), String> {
     let store = Store::open(&crate::daemon::db_path()).map_err(|e| e.to_string())?;
     let daemon: Daemon = Box::new(|request| {
         crate::ipc::call(&crate::ipc::socket_path(), &request).unwrap_or_else(|e| Reply {
@@ -1027,14 +1147,17 @@ pub fn run(position: Option<(f32, f32)>) -> Result<(), String> {
             paused: false,
         })
     });
-    let app = App::new(store, crate::config::config_path(), daemon);
-    let mut viewport = egui::ViewportBuilder::default()
+    let mut app = App::new(store, crate::config::config_path(), daemon);
+    if app.config.follow_mouse && std::env::var_os("DISPLAY").is_some() {
+        let wayland = std::env::var("XDG_SESSION_TYPE").is_ok_and(|t| t == "wayland");
+        app.place = crate::x11::pointer_placement(wayland)
+            .map_err(|e| eprintln!("rj-clipboard: posisi mouse: {e}"))
+            .ok();
+    }
+    let viewport = egui::ViewportBuilder::default()
         .with_title("RJ Clipboard")
         .with_app_id(crate::config::APP)
-        .with_inner_size([420.0, 560.0]);
-    if let Some((x, y)) = position {
-        viewport = viewport.with_position([x, y]);
-    }
+        .with_inner_size(SIZE);
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()

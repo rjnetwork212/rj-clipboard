@@ -74,6 +74,9 @@ Tidak ada komputer lain yang terhubung; izin ini hanya untuk menekan tombol di k
 
 Salin seperti biasa, tekan ``Ctrl+` ``, pilih, tekan Enter.
 
+Jendela muncul di posisi mouse. Pintasan pembuka dan perilaku itu bisa diubah di Opsi
+(pintasan hanya untuk GNOME; kombinasi dengan Super harus diketik, mis. `<Super>v`).
+
 | Tombol | Fungsi |
 |---|---|
 | Enter / klik ganda | Tempel |

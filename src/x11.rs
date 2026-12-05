@@ -595,6 +595,107 @@ pub fn parse_keys(combo: &str) -> Option<Vec<u32>> {
 }
 
 /// Connection used to press keys and look at the keyboard state.
+pub struct Placement {
+    /// Mouse pointer, physical pixels
+    pub pointer: (i32, i32),
+    /// Monitor under the pointer: x, y, width, height
+    pub monitor: (i32, i32, i32, i32),
+}
+
+/// Where the mouse is, also when it hovers a native Wayland window.
+pub fn pointer_placement(wayland: bool) -> Result<Placement> {
+    use x11rb::protocol::randr::ConnectionExt as _;
+    use x11rb::protocol::xproto::{ColormapAlloc, VisualClass};
+    let (conn, screen) = x11rb::connect(None)?;
+    let screen = &conn.setup().roots[screen];
+    let root = screen.root;
+    if wayland {
+        // XWayland only learns the pointer position while the pointer is over one
+        // of its surfaces: show a fully transparent one for a moment.
+        let visual = screen
+            .allowed_depths
+            .iter()
+            .filter(|d| d.depth == 32)
+            .flat_map(|d| &d.visuals)
+            .find(|v| v.class == VisualClass::TRUE_COLOR)
+            .ok_or("no transparent visual")?
+            .visual_id;
+        let colormap = conn.generate_id()?;
+        conn.create_colormap(ColormapAlloc::NONE, colormap, root, visual)?;
+        let window = conn.generate_id()?;
+        conn.create_window(
+            32,
+            window,
+            root,
+            0,
+            0,
+            screen.width_in_pixels,
+            screen.height_in_pixels,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            visual,
+            &CreateWindowAux::new()
+                .background_pixel(0)
+                .border_pixel(0)
+                .override_redirect(1)
+                .colormap(colormap)
+                .event_mask(EventMask::ENTER_WINDOW | EventMask::POINTER_MOTION),
+        )?;
+        conn.map_window(window)?;
+        conn.flush()?;
+        let deadline = Instant::now() + Duration::from_millis(200);
+        while Instant::now() < deadline {
+            match conn.poll_for_event()? {
+                Some(Event::EnterNotify(_) | Event::MotionNotify(_)) => break,
+                Some(_) => {}
+                None => std::thread::sleep(Duration::from_millis(5)),
+            }
+        }
+        let reply = conn.query_pointer(root)?.reply()?;
+        conn.destroy_window(window)?;
+        conn.flush()?;
+        return placement(&conn, screen, (reply.root_x.into(), reply.root_y.into()));
+    }
+    let reply = conn.query_pointer(root)?.reply()?;
+    return placement(&conn, screen, (reply.root_x.into(), reply.root_y.into()));
+
+    fn placement(
+        conn: &RustConnection,
+        screen: &x11rb::protocol::xproto::Screen,
+        pointer: (i32, i32),
+    ) -> Result<Placement> {
+        let whole = (
+            0,
+            0,
+            screen.width_in_pixels.into(),
+            screen.height_in_pixels.into(),
+        );
+        let monitor = conn
+            .randr_get_monitors(screen.root, true)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .and_then(|r| {
+                r.monitors
+                    .iter()
+                    .map(|m| (m.x.into(), m.y.into(), m.width.into(), m.height.into()))
+                    .find(|&(x, y, w, h): &(i32, i32, i32, i32)| {
+                        (x..x + w).contains(&pointer.0) && (y..y + h).contains(&pointer.1)
+                    })
+            })
+            .unwrap_or(whole);
+        Ok(Placement { pointer, monitor })
+    }
+}
+
+/// Top-left corner for a window of `size` at the pointer, kept on its monitor.
+pub fn window_origin(place: &Placement, size: (i32, i32)) -> (i32, i32) {
+    let (x, y, width, height) = place.monitor;
+    (
+        place.pointer.0.min(x + width - size.0).max(x),
+        place.pointer.1.min(y + height - size.1).max(y),
+    )
+}
+
 pub struct Keys {
     conn: RustConnection,
     root: Window,
@@ -607,11 +708,6 @@ impl Keys {
         let root = conn.setup().roots[screen].root;
         let atoms = Atoms::new(&conn)?.reply()?;
         Ok(Self { conn, root, atoms })
-    }
-
-    pub fn pointer(&self) -> Result<(i16, i16)> {
-        let reply = self.conn.query_pointer(self.root)?.reply()?;
-        Ok((reply.root_x, reply.root_y))
     }
 
     pub fn active_app(&self) -> String {
@@ -688,6 +784,17 @@ mod tests {
         assert_eq!(out["text/html"], b"<b>x</b>");
         let image = Formats::from([("image/png".to_string(), vec![1])]);
         assert_eq!(with_aliases(image.clone()), image);
+    }
+
+    #[test]
+    fn window_stays_on_the_pointer_monitor() {
+        let at = |x, y| Placement {
+            pointer: (x, y),
+            monitor: (1920, 0, 1000, 800),
+        };
+        assert_eq!(window_origin(&at(2000, 100), (400, 500)), (2000, 100));
+        assert_eq!(window_origin(&at(2900, 790), (400, 500)), (2520, 300));
+        assert_eq!(window_origin(&at(1920, 0), (4000, 900)), (1920, 0));
     }
 
     #[test]

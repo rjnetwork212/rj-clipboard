@@ -347,3 +347,41 @@ fn held_delete_removes_only_one_clip() {
     }
     assert_eq!(f.texts().len(), 2);
 }
+
+#[test]
+fn shortcut_can_be_recorded_and_is_registered() {
+    let mut f = Fixture::new();
+    let registered = Rc::new(RefCell::new(Vec::new()));
+    let log = registered.clone();
+    f.harness.state_mut().set_hotkey = Box::new(move |binding| {
+        log.borrow_mut().push(binding.to_string());
+        Ok(None)
+    });
+    f.menu("Opsi…");
+    f.click("Rekam");
+    f.chord(Modifiers::CTRL | Modifiers::ALT, Key::V);
+    assert!(!f.app().recording);
+    f.click("OK");
+    assert_eq!(*registered.borrow(), ["<Control><Alt>v"]);
+    let saved = Config::load(&f.dir.path().join("config.json")).unwrap();
+    assert_eq!(saved.hotkey, "<Control><Alt>v");
+}
+
+#[test]
+fn refused_shortcut_keeps_the_old_one() {
+    let mut f = Fixture::new();
+    f.harness.state_mut().set_hotkey = Box::new(|_| Err("tidak valid".into()));
+    f.menu("Opsi…");
+    match &mut f.harness.state_mut().dialog {
+        Dialog::Options(o) => o.draft.hotkey = "v".into(),
+        _ => panic!("options dialog expected"),
+    }
+    f.harness.run_ok();
+    f.click("OK");
+    assert_eq!(f.app().config.hotkey, "<Control>grave");
+    assert!(
+        f.app().message.contains("tidak valid"),
+        "{}",
+        f.app().message
+    );
+}

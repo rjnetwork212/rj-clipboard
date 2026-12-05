@@ -108,6 +108,9 @@ app show; nap 3
 check "window process runs" pgrep -f "[r]j-clipboard popup"
 python3 "$HERE/screenshot.py" "RJ Clipboard" "$T/window.png" >"$T/shot.log" 2>&1
 check "window is on screen" test -s "$T/window.png"
+python3 "$HERE/position.py" "RJ Clipboard" >"$T/position.txt" 2>&1; placed=$?
+echo "      $(cat "$T/position.txt")"
+check "window opens at the mouse pointer" test $placed = 0
 app toggle; nap 2
 check "toggle closes window" bash -c "! pgrep -f '[r]j-clipboard popup'"
 

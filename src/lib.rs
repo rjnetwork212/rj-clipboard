@@ -1,6 +1,7 @@
 //! RJ Clipboard: clipboard history manager for Linux.
 pub mod config;
 pub mod daemon;
+pub mod hotkey;
 pub mod ipc;
 pub mod paste;
 pub mod store;

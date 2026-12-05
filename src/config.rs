@@ -16,6 +16,10 @@ pub struct Config {
     /// 0 = never
     pub expire_days: u32,
     pub always_on_top: bool,
+    /// Open the window where the mouse pointer is
+    pub follow_mouse: bool,
+    /// Global shortcut in GNOME notation, e.g. "<Control>grave"
+    pub hotkey: String,
     pub single_click_paste: bool,
     /// e.g. "ctrl+v"; empty = only copy, never press keys
     pub paste_keys: String,
@@ -38,6 +42,8 @@ impl Default for Config {
             max_clips: 500,
             expire_days: 0,
             always_on_top: true,
+            follow_mouse: true,
+            hotkey: crate::hotkey::DEFAULT.into(),
             single_click_paste: false,
             paste_keys: "ctrl+v".into(),
             app_paste_keys: BTreeMap::new(),
