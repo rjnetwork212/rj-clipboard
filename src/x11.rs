@@ -439,8 +439,8 @@ impl Clipboard {
             return Ok(Formats::new());
         };
         let mut targets = Vec::new();
-        for chunk in raw.chunks_exact(4).take(128) {
-            let atom = u32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        for chunk in raw.as_chunks::<4>().0.iter().take(128) {
+            let atom = u32::from_ne_bytes(*chunk);
             if let Some(name) = self.name(atom)? {
                 targets.push((atom, name));
             }

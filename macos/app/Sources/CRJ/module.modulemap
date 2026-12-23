@@ -1,0 +1,4 @@
+module CRJ {
+    header "../../../core/include/rj_core.h"
+    export *
+}

@@ -64,6 +64,10 @@ pub struct Clip {
     pub text: String,
     pub pinned: bool,
     pub group: Option<i64>,
+    /// Seconds since 1970 of the last copy or paste
+    pub used: f64,
+    /// Application the clip was copied from; "" when unknown
+    pub app: String,
 }
 
 #[derive(Clone, Debug)]
@@ -156,10 +160,12 @@ fn row_to_clip(row: &rusqlite::Row<'_>) -> rusqlite::Result<Clip> {
         text: row.get(2)?,
         pinned: row.get(3)?,
         group: row.get(4)?,
+        used: row.get(5)?,
+        app: row.get(6)?,
     })
 }
 
-const CLIP_COLUMNS: &str = "id, title, text, pinned, group_id";
+const CLIP_COLUMNS: &str = "id, title, text, pinned, group_id, used, app";
 
 pub struct Store {
     db: Connection,
@@ -198,12 +204,30 @@ impl Store {
                  id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT UNIQUE NOT NULL,
                  used REAL NOT NULL, title TEXT NOT NULL DEFAULT '',
                  text TEXT NOT NULL DEFAULT '', pinned INTEGER NOT NULL DEFAULT 0,
-                 group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL);
+                 group_id INTEGER REFERENCES groups(id) ON DELETE SET NULL,
+                 app TEXT NOT NULL DEFAULT '');
              CREATE TABLE IF NOT EXISTS formats(
                  clip_id INTEGER NOT NULL REFERENCES clips(id) ON DELETE CASCADE,
                  target TEXT NOT NULL, data BLOB NOT NULL,
                  PRIMARY KEY(clip_id, target));",
         )?;
+        // databases made before the column existed
+        let has_app = || -> rusqlite::Result<bool> {
+            db.query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('clips') WHERE name='app'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n > 0)
+        };
+        if !has_app()?
+            && let Err(error) =
+                db.execute_batch("ALTER TABLE clips ADD COLUMN app TEXT NOT NULL DEFAULT ''")
+            // another process may have added it meanwhile
+            && !has_app()?
+        {
+            return Err(error.into());
+        }
         Ok(Self { db })
     }
 
@@ -305,6 +329,15 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Format names of a clip, without loading the data.
+    pub fn targets(&self, id: i64) -> Result<Vec<String>> {
+        let mut statement = self
+            .db
+            .prepare("SELECT target FROM formats WHERE clip_id=?1")?;
+        let rows = statement.query_map([id], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Pinned first, then newest. `/pattern` is a case-insensitive regex.
     /// At the root without a query only ungrouped clips are listed.
     pub fn search(&self, query: &str, group: Option<i64>, limit: usize) -> Result<Vec<Clip>> {
@@ -379,6 +412,12 @@ impl Store {
             "UPDATE clips SET pinned=?1 WHERE id=?2",
             params![pinned, id],
         )?;
+        Ok(())
+    }
+
+    pub fn set_app(&self, id: i64, app: &str) -> Result<()> {
+        self.db
+            .execute("UPDATE clips SET app=?1 WHERE id=?2", params![app, id])?;
         Ok(())
     }
 
@@ -767,6 +806,32 @@ mod tests {
             assert!(empty.import(&path).is_err(), "{bad}");
         }
         assert!(empty.search("", None, 9).unwrap().is_empty());
+    }
+
+    #[test]
+    fn old_database_gains_app_column() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clips.db");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE clips(
+                     id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT UNIQUE NOT NULL,
+                     used REAL NOT NULL, title TEXT NOT NULL DEFAULT '',
+                     text TEXT NOT NULL DEFAULT '', pinned INTEGER NOT NULL DEFAULT 0,
+                     group_id INTEGER);
+                 INSERT INTO clips(hash, used, text) VALUES('h', 5.0, 'lama');",
+            )
+            .unwrap();
+        let store = Store::open(&path).unwrap();
+        let clip = store.get(1).unwrap().unwrap();
+        assert_eq!(
+            (clip.text.as_str(), clip.app.as_str(), clip.used),
+            ("lama", "", 5.0)
+        );
+        store.set_app(1, "com.apple.Safari").unwrap();
+        assert_eq!(store.get(1).unwrap().unwrap().app, "com.apple.Safari");
+        Store::open(&path).unwrap(); // a second open must not add it again
     }
 
     #[test]

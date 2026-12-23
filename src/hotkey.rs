@@ -2,7 +2,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-pub const DEFAULT: &str = "<Control>grave";
+pub const DEFAULT: &str = crate::config::DEFAULT_HOTKEY;
 const SCHEMA: &str = "org.gnome.settings-daemon.plugins.media-keys";
 const KEY_PATH: &str =
     "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/rj-clipboard/";

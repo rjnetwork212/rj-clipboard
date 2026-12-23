@@ -1,0 +1,3 @@
+# Match the minimum macOS of the app (also for the bundled SQLite).
+[env]
+MACOSX_DEPLOYMENT_TARGET = "14.0"

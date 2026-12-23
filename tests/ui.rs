@@ -1,4 +1,5 @@
 //! Drives the real window code headlessly with simulated keys and clicks.
+#![cfg(target_os = "linux")]
 use eframe::egui::{Key, Modifiers};
 use egui_kittest::{Harness, kittest::Queryable};
 use rj_clipboard::config::Config;

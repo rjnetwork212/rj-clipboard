@@ -8,6 +8,20 @@ use std::path::{Path, PathBuf};
 
 pub const APP: &str = "rj-clipboard";
 
+#[cfg(not(target_os = "macos"))]
+pub const DEFAULT_HOTKEY: &str = "<Control>grave";
+#[cfg(target_os = "macos")]
+pub const DEFAULT_HOTKEY: &str = "<Super><Shift>v";
+
+#[cfg(not(target_os = "macos"))]
+const DATA_HOME: &str = ".local/share";
+#[cfg(target_os = "macos")]
+const DATA_HOME: &str = "Library/Application Support";
+#[cfg(not(target_os = "macos"))]
+const CONFIG_HOME: &str = ".config";
+#[cfg(target_os = "macos")]
+const CONFIG_HOME: &str = DATA_HOME;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -18,7 +32,7 @@ pub struct Config {
     pub always_on_top: bool,
     /// Open the window where the mouse pointer is
     pub follow_mouse: bool,
-    /// Global shortcut in GNOME notation, e.g. "<Control>grave"
+    /// Global shortcut in GNOME notation, e.g. "<Control>grave"; `<Super>` is ⌘
     pub hotkey: String,
     pub single_click_paste: bool,
     /// e.g. "ctrl+v"; empty = only copy, never press keys
@@ -43,7 +57,7 @@ impl Default for Config {
             expire_days: 0,
             always_on_top: true,
             follow_mouse: true,
-            hotkey: crate::hotkey::DEFAULT.into(),
+            hotkey: DEFAULT_HOTKEY.into(),
             single_click_paste: false,
             paste_keys: "ctrl+v".into(),
             app_paste_keys: BTreeMap::new(),
@@ -66,11 +80,11 @@ fn base(var: &str, fallback: &str) -> PathBuf {
 }
 
 pub fn data_dir() -> PathBuf {
-    base("XDG_DATA_HOME", ".local/share").join(APP)
+    base("XDG_DATA_HOME", DATA_HOME).join(APP)
 }
 
 pub fn config_path() -> PathBuf {
-    base("XDG_CONFIG_HOME", ".config")
+    base("XDG_CONFIG_HOME", CONFIG_HOME)
         .join(APP)
         .join("config.json")
 }

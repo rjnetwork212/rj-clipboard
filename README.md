@@ -1,11 +1,11 @@
 # RJ Clipboard
 
-Pengelola riwayat clipboard untuk Linux, ditulis dengan Rust. Terinspirasi oleh
+Pengelola riwayat clipboard untuk Linux dan macOS, ditulis dengan Rust (tampilan macOS: SwiftUI). Terinspirasi oleh
 [Ditto](https://sabrogden.github.io/Ditto/) di Windows. Proyek ini **tidak berafiliasi** dengan
 Ditto dan tidak memakai kodenya.
 
-*A local-first clipboard history manager for Linux, written in Rust. The UI and docs are in
-Indonesian.*
+*A local-first clipboard history manager for Linux and macOS, written in Rust (SwiftUI on macOS).
+The UI and docs are in Indonesian.*
 
 ![Jendela RJ Clipboard](docs/screenshot.png)
 
@@ -26,7 +26,39 @@ sinkronisasi LAN.
 - Sinkronisasi antar komputer di LAN, terenkripsi AES-256-GCM (mati secara bawaan).
 - Ikon tray (bila desktop mendukung StatusNotifierItem).
 
-## Kebutuhan
+## macOS
+
+Aplikasi menu bar: tekan **⇧⌘V**, pilih, tekan Enter.
+
+Kebutuhan: macOS 14 atau lebih baru, Rust 1.94+, dan Command Line Tools (`xcode-select --install`).
+Xcode tidak diperlukan. Baru diuji di Mac Intel dengan macOS 15.
+
+```bash
+git clone https://github.com/rjnetwork212/rj-clipboard.git
+```
+
+```bash
+cd rj-clipboard && macos/build.sh
+```
+
+```bash
+cp -R "dist/RJ Clipboard.app" /Applications/ && open "/Applications/RJ Clipboard.app"
+```
+
+- **Tempel otomatis** butuh izin di Pengaturan Sistem > Privasi & Keamanan > Aksesibilitas.
+  Tanpa izin itu clip tetap disalin; tekan ⌘V sendiri. Aplikasi ditandatangani ad-hoc, jadi
+  setelah dibangun ulang izinnya mungkin harus diberikan lagi (hapus entri lama dulu).
+- "Jalankan saat login" ada di Pengaturan > Umum.
+- Data ada di `~/Library/Application Support/rj-clipboard/`.
+- Salinan yang ditandai rahasia oleh password manager (`org.nspasteboard.ConcealedType` dan
+  sejenisnya) tidak direkam. "Aplikasi yang tidak direkam" ditentukan dari aplikasi yang sedang di
+  depan saat salinan terdeteksi, jadi bisa meleset.
+- Belum ada di macOS: perintah baris dan tombol tempel per aplikasi.
+- Copot: matikan "Jalankan saat login", keluar, lalu hapus aplikasinya.
+
+Bagian di bawah ini tentang **Linux**, kecuali disebut lain.
+
+## Kebutuhan (Linux)
 
 - Linux dengan X11, atau Wayland dengan XWayland.
 - Untuk membangun: Rust 1.94 atau lebih baru dan kompiler C (SQLite disertakan).
@@ -35,7 +67,7 @@ sinkronisasi LAN.
 
 Diuji di Ubuntu 26.04, GNOME 50, Wayland. Desktop lain belum diuji.
 
-## Pasang
+## Pasang (Linux)
 
 ```bash
 git clone https://github.com/rjnetwork212/rj-clipboard.git
@@ -70,7 +102,7 @@ Tidak ada komputer lain yang terhubung; izin ini hanya untuk menekan tombol di k
 - Tidak mau memberi izin: Opsi, kosongkan "Tombol tempel". Clip hanya disalin.
 - "Tutup sesi remote setelah menempel" menutup sesi 5 detik setelah tempel terakhir.
 
-## Pakai
+## Pakai (Linux)
 
 Salin seperti biasa, tekan ``Ctrl+` ``, pilih, tekan Enter.
 
